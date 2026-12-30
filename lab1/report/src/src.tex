@@ -1,0 +1,341 @@
+\section{Описание}
+
+Ключ имеет формат автомобильного номера \texttt{X NNN YY}: одна заглавная латинская буква, три цифры, две заглавные латинские буквы. Значение --- целое число от $0$ до $2^{64}-1$. Требуется отсортировать пары по возрастанию ключа алгоритмом за линейное время; выбрана поразрядная сортировка (LSD radix sort).
+
+Основная идея решения --- представить ключ в виде числа в смешанной позиционной системе счисления, после чего сортировать числа поразрядно, что даёт сложность $O(n)$ при фиксированной длине ключа \cite{Kormen}.
+
+Ключ трактуется как шестизначное число в смешанной системе. Справа налево располагаются разряды: третья буква (основание 26), вторая буква (основание 26), единицы номера (основание 10), десятки (основание 10), сотни (основание 10), первая буква (основание 26). Вес разряда равен произведению оснований всех младших разрядов, то есть $1,\ 26,\ 676,\ 6760,\ 67600,\ 676000$. Поэтому кодирование в программе выполнено посимвольно:
+
+\[
+key = f\cdot 676000 + n_2\cdot 67600 + n_1\cdot 6760 + n_0\cdot 676 + s_1\cdot 26 + s_0,
+\]
+
+где $f$ --- код первой буквы ($0\dots25$), $n_0 = num\bmod 10$, $n_1 = (num/10)\bmod 10$, $n_2 = num/100$ --- цифры числа номера, $s_1, s_0$ --- коды второй и третьей букв. Максимальный ключ (\texttt{Z 999 ZZ}) равен $17\,575\,999$ и помещается в 32-битное целое. Поскольку вес каждого разряда строго больше суммы весов всех младших, лексикографический порядок номеров совпадает с числовым порядком ключей.
+
+Далее применяется LSD-вариант поразрядной сортировки: массив проходами устойчивой сортировки подсчётом упорядочивается по десятичным разрядам ключа, от младшего к старшему. Число проходов равно числу десятичных разрядов максимального ключа (не более восьми). Устойчивость каждого прохода достигается расстановкой элементов в обратном порядке: элементы с одинаковым текущим разрядом сохраняют относительный порядок, достигнутый на предыдущих проходах, поэтому после обработки старшего разряда массив отсортирован полностью. Сложность $O(d\cdot(n+10)) = O(n)$ при $d \le 8$; дополнительная память $O(n)$ на выходной буфер.
+
+\pagebreak
+
+\section{Исходный код}
+
+Программа написана на языке C одним файлом \texttt{lab1.c} (требование контеста), но логически состоит из трёх модулей: динамический массив пар, поразрядная сортировка и главный модуль ввода-вывода. Стандартные контейнеры (STL) в решении не используются.
+
+\begin{longtable}{|p{6.5cm}|p{8cm}|}
+\hline
+\rowcolor{lightgray}
+\multicolumn{2}{|c|}{lab1.c --- модуль динамического массива}\\
+\hline
+\texttt{Vector* VectorCreate(size\_t)} & создание вектора заданной ёмкости (не менее 10 элементов)\\
+\hline
+\texttt{bool VectorPushBack(Vector*, KeyVal)} & добавление пары в конец; при заполнении ёмкость удваивается\\
+\hline
+\texttt{void VectorResize(Vector*, size\_t)} & перераспределение памяти через \texttt{realloc} с защитой от переполнения\\
+\hline
+\texttt{VectorGet / VectorSet / VectorSize / VectorIsEmpty / VectorIsEqual} & доступ к элементам и служебные операции\\
+\hline
+\texttt{void VectorDestroy(Vector**)} & освобождение массива и самой структуры\\
+\hline
+\rowcolor{lightgray}
+\multicolumn{2}{|c|}{lab1.c --- сортировка и главный модуль}\\
+\hline
+\texttt{void radixSort(Vector*, size\_t)} & LSD-поразрядная сортировка: проходы устойчивого подсчёта по десятичным разрядам ключа\\
+\hline
+\texttt{void usage(char*)} & подсказка по запуску при неверном числе аргументов\\
+\hline
+\texttt{int main(int, char**)} & чтение пар, кодирование ключа, вызов сортировки, декодирование и вывод\\
+\hline
+\end{longtable}
+
+Полный исходный код файла \texttt{lab1.c} приведён ниже без сокращений.
+
+\begin{lstlisting}[language=C, basicstyle=\scriptsize\ttfamily]
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef unsigned long long ull;
+
+typedef struct KeyVal
+{
+    int key;
+    ull val;
+}KeyVal;
+
+typedef struct Vector
+{
+    KeyVal* data;
+    size_t capacity;
+    size_t size;
+}Vector;
+
+Vector *VectorCreate(size_t initial_capacity);
+bool VectorIsEmpty(Vector *vec);
+size_t VectorSize(Vector *vec);
+KeyVal VectorGet(Vector *vec, size_t index);
+void VectorSet(Vector *vec, size_t index, KeyVal value);
+bool VectorPushBack(Vector *vec, KeyVal value);
+void VectorResize(Vector *vec, size_t size);
+bool VectorIsEqual(Vector *vec1, Vector *vec2);
+void VectorDestroy(Vector **vec);
+
+Vector *VectorCreate(size_t initial_capacity)
+{
+    if (initial_capacity < 10)
+    {
+        initial_capacity = 10;
+    }
+
+    Vector *vec = (Vector*)malloc(sizeof(Vector));
+    if (vec == NULL)
+    {
+        exit(EXIT_FAILURE);
+    }
+
+    vec->capacity = initial_capacity;
+    vec->size = 0;
+    vec->data = (KeyVal*)calloc(initial_capacity, sizeof(KeyVal));
+
+    if (vec->data == NULL)
+    {
+        free(vec);
+        exit(EXIT_FAILURE);
+    }
+
+    return vec;
+}
+
+bool VectorIsEmpty(Vector *vec)
+{
+    return vec->size == 0ull;
+}
+
+size_t VectorSize(Vector *vec)
+{
+    return vec->size;
+}
+
+KeyVal VectorGet(Vector *vec, size_t index)
+{
+    if (index >= vec->size)
+    {
+        fprintf(stderr, "Index out of range\n");
+        KeyVal err = {-1, 1};
+        return err;
+    }
+    else
+    {
+        return vec->data[index];
+    }
+}
+
+void VectorSet(Vector *vec, size_t index, KeyVal value)
+{
+    if (index >= vec->size)
+    {
+        fprintf(stderr, "Index out of range\n");
+    }
+    else
+    {
+        vec->data[index] = value;
+    }
+}
+
+bool VectorPushBack(Vector *vec, KeyVal value)
+{
+    if (vec == NULL)
+    {
+        return false;
+    }
+
+    if (vec->size >= vec->capacity)
+    {
+        VectorResize(vec, vec->size + 1);
+    }
+
+    vec->data[vec->size] = value;
+    vec->size++;
+    return true;
+}
+
+void VectorResize(Vector *vec, size_t size)
+{
+    if (size <= vec->capacity)
+    {
+        vec->size = size;
+        return;
+    }
+    size_t maxCapacity = SIZE_MAX / sizeof(KeyVal);
+    size_t potentialCapacity = vec->capacity * 2;
+
+    if (vec->capacity > maxCapacity / 2)
+    {
+        potentialCapacity = maxCapacity;
+    }
+    if (size > potentialCapacity)
+    {
+        potentialCapacity = size;
+    }
+
+    KeyVal *buffer = (KeyVal*)realloc(vec->data, potentialCapacity * sizeof(KeyVal));
+    if (buffer == NULL)
+    {
+        exit(EXIT_FAILURE);
+    }
+
+    vec->data = buffer;
+    vec->capacity = potentialCapacity;
+}
+
+bool VectorIsEqual(Vector *vec1, Vector *vec2)
+{
+    if (vec1->size == vec2->size)
+    {
+        for (size_t i = 0; i < vec1->size; ++i)
+        {
+            if ((vec1->data[i].key != vec2->data[i].key) || (vec1->data[i].val != vec2->data[i].val))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+void VectorDestroy(Vector **vec)
+{
+    if (vec == NULL || *vec == NULL)
+    {
+        return;
+    }
+
+    free((*vec)->data);
+    free(*vec);
+    *vec = NULL;
+}
+
+void usage(char* program_name)
+{
+    printf("Usage :[%s]\n", program_name);
+}
+
+void radixSort(Vector* v, size_t n)
+{
+    if (n < 2)
+    {
+        return;
+    }
+
+    int max = 0;
+    for (size_t i = 0; i < n; i++)
+    {
+        if (v->data[i].key > max)
+        {
+            max = v->data[i].key;
+        }
+    }
+
+    Vector* output = VectorCreate(n);
+    output->size = n;
+
+    for (int exp = 1; max / exp > 0; exp *= 10)
+    {
+        size_t count[10] = {0};
+        for (size_t i = 0; i < n; i++)
+        {
+            count[(v->data[i].key / exp) % 10]++;
+        }
+        for (size_t d = 1; d < 10; d++)
+        {
+            count[d] += count[d - 1];
+        }
+
+        for (int i = (int)n - 1; i >= 0; i--)
+        {
+            size_t digit = (v->data[i].key / exp) % 10;
+            output->data[count[digit] - 1] = v->data[i];
+            count[digit]--;
+        }
+
+        for (size_t i = 0; i < n; i++)
+        {
+            v->data[i] = output->data[i];
+        }
+    }
+
+    VectorDestroy(&output);
+}
+
+int main(int argc, char** argv)
+{
+    if (argc != 1)
+    {
+        usage(argv[0]);
+        return 1;
+    }
+
+    Vector* v = VectorCreate(100);
+
+    char first;
+    int num;
+    char suffix[3];
+    unsigned long long value;
+
+    while (scanf(" %c %d %2s %llu", &first, &num, suffix, &value) == 4)
+    {
+        KeyVal data;
+        data.key = (suffix[1] - 'A') + (suffix[0] - 'A') * 26 + (num % 10) * 26 * 26 + ((num / 10) % 10) * 26 * 26 * 10 + (num / 100) * 26 * 26 * 10 * 10 + (first - 'A') * 26 * 26 * 10 * 10 * 10;
+        data.val = value;
+        VectorPushBack(v, data);
+    }
+
+    radixSort(v, v->size);
+
+    for (size_t i = 0; i < v->size; i++)
+    {
+        char frst = (v->data[i].key / (26 * 26 * 1000)) + 'A';
+        int num = ((v->data[i].key / (26 * 26)) % 1000);
+        char scnd = (v->data[i].key % (26 * 26)) / 26 + 'A';
+        char thrd = (v->data[i].key % 26) + 'A';
+        printf("%c %03d %c%c\t%llu\n", frst, num, scnd, thrd, v->data[i].val);
+    }
+    VectorDestroy(&v);
+
+    return 0;
+}
+\end{lstlisting}
+
+\pagebreak
+
+\section{Консоль}
+
+Ниже приведён вывод автоматизированного скрипта \texttt{wrapper.sh}, который компилирует проект, генерирует тесты, проверяет корректность сортировки и запускает бенчмарк.
+
+\begin{verbatim}
+PS D:\MAI\2 year\Дискран\lab1> bash wrapper.sh
+[info] [2026-12-30 17:52:17] Stage #1 Compiling...
+gcc -std=c11 -O2 -Wall -Wextra -Werror lab1.c -o lab1
+g++ -std=c++20 -O2 -Wall -Wextra -Werror benchmark.cpp -o benchmark
+[info] [2026-12-30 17:52:20] Stage #2 Test generating...
+[info] [2026-12-30 17:52:33] Stage #3 Checking...
+[info] [2026-12-30 17:52:33] tests/01.t, lines=0 OK
+[info] [2026-12-30 17:52:33] tests/02.t, lines=1 OK
+[info] [2026-12-30 17:52:33] tests/03.t, lines=10 OK
+[info] [2026-12-30 17:52:33] tests/04.t, lines=103 OK
+[info] [2026-12-30 17:52:33] tests/05.t, lines=1023 OK
+[info] [2026-12-30 17:52:33] tests/06.t, lines=10211 OK
+[info] [2026-12-30 17:52:34] tests/07.t, lines=102040 OK
+[info] [2026-12-30 17:52:45] tests/08.t, lines=1020098 OK
+[info] [2026-12-30 17:52:45] Stage #4 Benchmarking...
+[info] [2026-12-30 17:52:45] Running tests/08.t
+Count of lines is 1000000
+Radix sort time: 65363us
+STL sort time: 85776us
+\end{verbatim}
+
+Как видно из лога, все 8 тестов (от 0 до $\sim 10^6$ строк) прошли успешно (\texttt{OK}). На большом тесте ($n \approx 10^6$) поразрядная сортировка отработала за 65363 мкс, что быстрее библиотечной \texttt{std::sort} (85776 мкс).
+
+\pagebreak
